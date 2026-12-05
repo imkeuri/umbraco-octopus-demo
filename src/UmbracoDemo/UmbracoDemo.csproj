@@ -41,6 +41,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Octopus runs PostDeploy.sh from the package root after extracting it -->
+    <None Include="..\..\deploy\run-site.sh" Link="PostDeploy.sh" CopyToPublishDirectory="Always" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Keep the local appsettings.json override out of publish output -->
     <Content Update="appsettings.Local.json" CopyToPublishDirectory="Never" />
   </ItemGroup>
