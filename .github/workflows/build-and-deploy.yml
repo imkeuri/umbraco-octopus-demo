@@ -1,22 +1,18 @@
-name: Build and deploy (Octopus)
+name: Build and deploy (GitHub approvals)
+
+# GitHub-only version of the pipeline: build once, deploy to development,
+# then wait for a reviewer to approve before production.
+# The deploy steps are simulated (there is no real server behind this demo).
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
-env:
-  PACKAGE_ID: UmbracoDemo
-  OCTOPUS_PROJECT: Umbraco Demo
-  OCTOPUS_SPACE: Default
-  # Self-hosted runner lives next to Octopus, so it can reach it on localhost
-  OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
-  OCTOPUS_API_KEY: ${{ secrets.OCTOPUS_API_KEY }}
-
 jobs:
   build:
-    name: Build, package, release
-    runs-on: [self-hosted, linux, octopus-demo]
+    name: Build
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -32,60 +28,43 @@ jobs:
       - name: Publish
         run: dotnet publish src/UmbracoDemo/UmbracoDemo.csproj -c Release -o ./publish
 
-      - name: Package (zip)
-        uses: OctopusDeploy/create-zip-package-action@v3
+      - name: Upload build (the same files go to every environment)
+        uses: actions/upload-artifact@v4
         with:
-          package_id: ${{ env.PACKAGE_ID }}
-          version: ${{ steps.version.outputs.version }}
-          base_path: ./publish
-          files: '**/*'
-          output_folder: ./packages
+          name: UmbracoDemo-${{ steps.version.outputs.version }}
+          path: ./publish
+          retention-days: 3
 
-      - name: Push package to Octopus
-        uses: OctopusDeploy/push-package-action@v3
-        with:
-          space: ${{ env.OCTOPUS_SPACE }}
-          packages: ./packages/${{ env.PACKAGE_ID }}.${{ steps.version.outputs.version }}.zip
-
-      - name: Push build information (commits shown on the release)
-        uses: OctopusDeploy/push-build-information-action@v3
-        with:
-          space: ${{ env.OCTOPUS_SPACE }}
-          packages: ${{ env.PACKAGE_ID }}
-          version: ${{ steps.version.outputs.version }}
-
-      - name: Create release
-        uses: OctopusDeploy/create-release-action@v3
-        with:
-          space: ${{ env.OCTOPUS_SPACE }}
-          project: ${{ env.OCTOPUS_PROJECT }}
-          release_number: ${{ steps.version.outputs.version }}
-          package_version: ${{ steps.version.outputs.version }}
-
-  deploy-dev:
-    name: Deploy to Development
+  deploy-development:
+    name: Deploy to development
     needs: build
-    runs-on: [self-hosted, linux, octopus-demo]
+    runs-on: ubuntu-latest
+    environment:
+      name: development
+      url: https://example.com/dev
     steps:
-      - name: Deploy release to Development
-        id: deploy
-        uses: OctopusDeploy/deploy-release-action@v3
+      - uses: actions/download-artifact@v4
         with:
-          space: ${{ env.OCTOPUS_SPACE }}
-          project: ${{ env.OCTOPUS_PROJECT }}
-          release_number: ${{ needs.build.outputs.version }}
-          environments: Development
-
-      - name: Wait for deployment
-        uses: OctopusDeploy/await-task-action@v3
-        with:
-          space: ${{ env.OCTOPUS_SPACE }}
-          server_task_id: ${{ fromJson(steps.deploy.outputs.server_tasks)[0].serverTaskId }}
-
-      - name: Smoke test
+          name: UmbracoDemo-${{ needs.build.outputs.version }}
+          path: ./site
+      - name: Deploy (simulated)
         run: |
-          for i in $(seq 1 30); do
-            if curl -fsS http://localhost:5001/deploy-info; then exit 0; fi
-            sleep 5
-          done
-          echo "Site did not respond"; exit 1
+          echo "Deploying UmbracoDemo ${{ needs.build.outputs.version }} to development"
+          echo "Files: $(find ./site -type f | wc -l)"
+
+  deploy-production:
+    name: Deploy to production
+    needs: [build, deploy-development]
+    runs-on: ubuntu-latest
+    environment:
+      name: production   # this environment has "Required reviewers": the job waits for approval
+      url: https://example.com
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: UmbracoDemo-${{ needs.build.outputs.version }}
+          path: ./site
+      - name: Deploy (simulated)
+        run: |
+          echo "Approved. Deploying UmbracoDemo ${{ needs.build.outputs.version }} to production"
+          echo "Files: $(find ./site -type f | wc -l)"
