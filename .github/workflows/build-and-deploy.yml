@@ -61,7 +61,6 @@ jobs:
           project: ${{ env.OCTOPUS_PROJECT }}
           release_number: ${{ steps.version.outputs.version }}
           package_version: ${{ steps.version.outputs.version }}
-          git_ref: ${{ github.ref }}
 
   deploy-dev:
     name: Deploy to Development
