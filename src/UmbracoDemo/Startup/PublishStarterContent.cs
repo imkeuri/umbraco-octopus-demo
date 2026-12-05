@@ -15,32 +15,28 @@ namespace UmbracoDemo.Startup;
 public class PublishStarterContentComposer : IComposer
 {
     public void Compose(IUmbracoBuilder builder) =>
-        builder.AddNotificationHandler<UmbracoApplicationStartedNotification, PublishStarterContentHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, PublishStarterContentHandler>();
 }
 
 public class PublishStarterContentHandler(
     IContentService contentService,
+    IContentPublishingService publishingService,
     IRuntimeState runtimeState,
     ILogger<PublishStarterContentHandler> logger)
-    : INotificationHandler<UmbracoApplicationStartedNotification>
+    : INotificationAsyncHandler<UmbracoApplicationStartedNotification>
 {
-    public void Handle(UmbracoApplicationStartedNotification notification)
+    public async Task HandleAsync(UmbracoApplicationStartedNotification notification, CancellationToken cancellationToken)
     {
         if (runtimeState.Level != RuntimeLevel.Run)
         {
             return;
         }
 
-        foreach (IContent root in contentService.GetRootContent())
+        foreach (IContent root in contentService.GetRootContent().Where(c => !c.Published))
         {
-            if (root.Published)
-            {
-                continue;
-            }
-
-            IEnumerable<PublishResult> results = contentService.PublishBranch(
-                root, PublishBranchFilter.IncludeUnpublished, ["*"], Constants.Security.SuperUserId);
-            logger.LogInformation("Published starter content under {Root}: {Count} items", root.Name, results.Count(r => r.Success));
+            var result = await publishingService.PublishBranchAsync(
+                root.Key, ["*"], PublishBranchFilter.IncludeUnpublished, Constants.Security.SuperUserKey, false);
+            logger.LogInformation("Published starter content under {Root}: {Status}", root.Name, result.Status);
         }
     }
 }
