@@ -1,0 +1,92 @@
+name: Build and deploy (Octopus)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  PACKAGE_ID: UmbracoDemo
+  OCTOPUS_PROJECT: Umbraco Demo
+  OCTOPUS_SPACE: Default
+  # Self-hosted runner lives next to Octopus, so it can reach it on localhost
+  OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
+  OCTOPUS_API_KEY: ${{ secrets.OCTOPUS_API_KEY }}
+
+jobs:
+  build:
+    name: Build, package, release
+    runs-on: [self-hosted, linux, octopus-demo]
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: version
+        run: echo "version=1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish
+        run: dotnet publish src/UmbracoDemo/UmbracoDemo.csproj -c Release -o ./publish
+
+      - name: Package (zip)
+        uses: OctopusDeploy/create-zip-package-action@v3
+        with:
+          package_id: ${{ env.PACKAGE_ID }}
+          version: ${{ steps.version.outputs.version }}
+          base_path: ./publish
+          files: '**/*'
+          output_folder: ./packages
+
+      - name: Push package to Octopus
+        uses: OctopusDeploy/push-package-action@v3
+        with:
+          space: ${{ env.OCTOPUS_SPACE }}
+          packages: ./packages/${{ env.PACKAGE_ID }}.${{ steps.version.outputs.version }}.zip
+
+      - name: Push build information (commits shown on the release)
+        uses: OctopusDeploy/push-build-information-action@v3
+        with:
+          space: ${{ env.OCTOPUS_SPACE }}
+          packages: ${{ env.PACKAGE_ID }}
+          version: ${{ steps.version.outputs.version }}
+
+      - name: Create release
+        uses: OctopusDeploy/create-release-action@v3
+        with:
+          space: ${{ env.OCTOPUS_SPACE }}
+          project: ${{ env.OCTOPUS_PROJECT }}
+          release_number: ${{ steps.version.outputs.version }}
+          package_version: ${{ steps.version.outputs.version }}
+          git_ref: ${{ github.ref }}
+
+  deploy-dev:
+    name: Deploy to Development
+    needs: build
+    runs-on: [self-hosted, linux, octopus-demo]
+    steps:
+      - name: Deploy release to Development
+        id: deploy
+        uses: OctopusDeploy/deploy-release-action@v3
+        with:
+          space: ${{ env.OCTOPUS_SPACE }}
+          project: ${{ env.OCTOPUS_PROJECT }}
+          release_number: ${{ needs.build.outputs.version }}
+          environments: Development
+
+      - name: Wait for deployment
+        uses: OctopusDeploy/await-task-action@v3
+        with:
+          space: ${{ env.OCTOPUS_SPACE }}
+          server_task_id: ${{ fromJson(steps.deploy.outputs.server_tasks)[0].serverTaskId }}
+
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:5001/deploy-info; then exit 0; fi
+            sleep 5
+          done
+          echo "Site did not respond"; exit 1
