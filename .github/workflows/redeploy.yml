@@ -1,0 +1,74 @@
+name: Redeploy a previous build
+
+# Deploys an existing build (no recompiling) to the chosen environment.
+# Start it from Actions > "Redeploy a previous build" > Run workflow.
+# Production still waits for the environment's required reviewer.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to deploy (e.g. 1.0.5). See the "Build" runs or the job summary for available versions.'
+        required: true
+        type: string
+      environment:
+        description: 'Environment'
+        required: true
+        type: choice
+        options: [development, production]
+        default: development
+
+permissions:
+  actions: read     # to find and download artifacts from other runs
+  contents: read
+
+run-name: Redeploy ${{ inputs.version }} to ${{ inputs.environment }}
+
+jobs:
+  find-build:
+    name: Find build ${{ inputs.version }}
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          RUN_ID=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=UmbracoDemo-${VERSION}" \
+            --jq '[.artifacts[] | select(.expired == false)][0].workflow_run.id // empty')
+
+          if [ -z "$RUN_ID" ]; then
+            {
+              echo "### Build $VERSION not found (or expired)"
+              echo "Available builds:"
+              gh api "repos/${{ github.repository }}/actions/artifacts?per_page=50" \
+                --jq '.artifacts[] | select(.expired == false and (.name | startswith("UmbracoDemo-"))) | "- \(.name | ltrimstr("UmbracoDemo-"))  (built \(.created_at[:10]))"'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Build $VERSION not found. See the job summary for available versions."
+            exit 1
+          fi
+
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "### Redeploying build $VERSION (from run $RUN_ID) to ${{ inputs.environment }}" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy ${{ inputs.version }} to ${{ inputs.environment }}
+    needs: find-build
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ inputs.environment == 'production' && 'https://example.com' || 'https://example.com/dev' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: UmbracoDemo-${{ inputs.version }}
+          run-id: ${{ needs.find-build.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ./site
+
+      - name: Deploy (simulated)
+        run: |
+          echo "Deploying existing build UmbracoDemo ${{ inputs.version }} to ${{ inputs.environment }}"
+          echo "Files: $(find ./site -type f | wc -l)"

@@ -33,7 +33,7 @@ jobs:
         with:
           name: UmbracoDemo-${{ steps.version.outputs.version }}
           path: ./publish
-          retention-days: 3
+          retention-days: 30   # how long this build can be redeployed (redeploy.yml)
 
   deploy-development:
     name: Deploy to development
